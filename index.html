@@ -1,0 +1,649 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover, user-scalable=no">
+<title>ARIA // Holographic Interface</title>
+<meta name="theme-color" content="#030608">
+<meta name="description" content="ARIA — holographic voice assistant with reactive HUD and interaction timeline">
+<link rel="manifest" href="manifest.json">
+<link rel="icon" href="icons/icon-192.png">
+<link rel="apple-touch-icon" href="icons/icon-192.png">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="ARIA">
+<style>
+  @import url('https://fonts.googleapis.com/css2?family=Orbitron:wght@400;600;800;900&family=Rajdhani:wght@400;500;600;700&display=swap');
+
+  :root{
+    --cyan: #4deeea;
+    --cyan-dim: #1a5f5c;
+    --purple: #a78bfa;
+    --amber: #ffb454;
+    --void: #030608;
+    --panel: rgba(10, 22, 26, 0.55);
+    --panel-border: rgba(77, 238, 234, 0.35);
+    --danger: #ff5c5c;
+  }
+
+  *{ margin:0; padding:0; box-sizing:border-box; }
+
+  html, body{
+    width:100%; height:100%; background:var(--void); overflow:hidden;
+    font-family:'Rajdhani', sans-serif; color: var(--cyan);
+  }
+
+  #scene-canvas{ position:fixed; inset:0; z-index:0; }
+
+  /* scanline + vignette overlay */
+  #overlay-fx{
+    position:fixed; inset:0; z-index:5; pointer-events:none;
+    background:
+      repeating-linear-gradient(0deg, rgba(0,0,0,0.12) 0px, rgba(0,0,0,0.12) 1px, transparent 1px, transparent 3px),
+      radial-gradient(ellipse at center, transparent 40%, rgba(0,0,0,0.65) 100%);
+    mix-blend-mode: overlay;
+    opacity:0.55;
+  }
+  #noise-fx{
+    position:fixed; inset:0; z-index:4; pointer-events:none; opacity:0.04;
+    background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='120' height='120'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='2' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+  }
+
+  .hud{ position:fixed; z-index:10; pointer-events:none; }
+  .hud * { pointer-events:auto; }
+
+  /* corner brackets */
+  .bracket{ position:fixed; width:38px; height:38px; z-index:6; opacity:0.8; }
+  .bracket.tl{ top:18px; left:18px; border-top:2px solid var(--cyan); border-left:2px solid var(--cyan); }
+  .bracket.tr{ top:18px; right:18px; border-top:2px solid var(--cyan); border-right:2px solid var(--cyan); }
+  .bracket.bl{ bottom:18px; left:18px; border-bottom:2px solid var(--cyan); border-left:2px solid var(--cyan); }
+  .bracket.br{ bottom:18px; right:18px; border-bottom:2px solid var(--cyan); border-right:2px solid var(--cyan); }
+
+  /* top status bar */
+  #topbar{
+    top:0; left:0; right:0; height:64px;
+    display:flex; align-items:center; justify-content:space-between;
+    padding:0 56px;
+  }
+  #brand{
+    font-family:'Orbitron', sans-serif; font-weight:900; font-size:20px;
+    letter-spacing:6px; color:var(--cyan);
+    text-shadow: 0 0 12px rgba(77,238,234,0.8);
+  }
+  #brand span{ color:var(--purple); }
+  #clock{
+    font-family:'Orbitron', sans-serif; font-size:13px; letter-spacing:3px;
+    color:var(--cyan); opacity:0.85; text-align:right;
+  }
+  #clock small{ display:block; font-size:10px; opacity:0.6; letter-spacing:2px; margin-top:2px; }
+
+  /* left diagnostics panel */
+  #diagnostics{
+    top:90px; left:56px; width:240px;
+    background:var(--panel); border:1px solid var(--panel-border);
+    padding:14px 16px; backdrop-filter: blur(4px);
+    clip-path: polygon(0 0, 100% 0, 100% calc(100% - 14px), calc(100% - 14px) 100%, 0 100%);
+  }
+  #diagnostics h3{
+    font-family:'Orbitron'; font-size:11px; letter-spacing:3px; color:var(--purple);
+    margin-bottom:10px; opacity:0.9;
+  }
+  .diag-row{ display:flex; justify-content:space-between; font-size:12px; margin:6px 0; letter-spacing:1px; }
+  .diag-row span:first-child{ opacity:0.65; }
+  .diag-bar{ height:3px; background:rgba(77,238,234,0.15); margin-top:3px; overflow:hidden; }
+  .diag-bar i{ display:block; height:100%; background:var(--cyan); box-shadow:0 0 6px var(--cyan); }
+
+  /* right transcript panel */
+  #transcript-panel{
+    top:90px; right:56px; width:300px; height:calc(100% - 260px);
+    background:var(--panel); border:1px solid var(--panel-border);
+    display:flex; flex-direction:column; backdrop-filter: blur(4px);
+    clip-path: polygon(14px 0, 100% 0, 100% 100%, 0 100%, 0 14px);
+  }
+  #transcript-panel h3{
+    font-family:'Orbitron'; font-size:11px; letter-spacing:3px; color:var(--purple);
+    padding:14px 16px 10px; border-bottom:1px solid var(--panel-border);
+  }
+  #transcript-log{
+    flex:1; overflow-y:auto; padding:12px 16px; font-size:13px; line-height:1.5;
+  }
+  #transcript-log::-webkit-scrollbar{ width:4px; }
+  #transcript-log::-webkit-scrollbar-thumb{ background:var(--cyan-dim); }
+  .msg{ margin-bottom:14px; opacity:0; animation: fadeIn 0.4s ease forwards; }
+  @keyframes fadeIn{ to{ opacity:1; transform:translateY(0);} from{ transform:translateY(6px);} }
+  .msg .who{ font-family:'Orbitron'; font-size:9px; letter-spacing:2px; opacity:0.6; margin-bottom:3px; }
+  .msg.user .who{ color:var(--amber); }
+  .msg.aria .who{ color:var(--cyan); }
+  .msg .txt{ color:#dff; opacity:0.92; }
+  .msg.user .txt{ color:#ffe; }
+
+  /* central status ring text */
+  #core-status{
+    top:50%; left:50%; transform:translate(-50%, -50%); text-align:center;
+    width:400px; margin-top:150px;
+  }
+  #core-word{
+    font-family:'Orbitron'; font-weight:800; font-size:13px; letter-spacing:6px;
+    color:var(--cyan); text-shadow:0 0 14px var(--cyan);
+  }
+  #core-sub{ font-size:11px; letter-spacing:2px; opacity:0.5; margin-top:4px; }
+
+  /* bottom timeline (After Effects style) */
+  #timeline-dock{
+    bottom:0; left:0; right:0; height:150px;
+    background:linear-gradient(180deg, rgba(3,8,10,0) 0%, rgba(3,8,10,0.92) 30%);
+    padding:0 56px 20px;
+    display:flex; flex-direction:column; justify-content:flex-end;
+  }
+  #timeline-header{
+    display:flex; align-items:center; justify-content:space-between; margin-bottom:8px;
+  }
+  #timeline-title{ font-family:'Orbitron'; font-size:10px; letter-spacing:3px; color:var(--purple); opacity:0.9; }
+  #timeline-time{ font-family:'Orbitron'; font-size:10px; letter-spacing:2px; opacity:0.6; }
+
+  #timeline-track{
+    position:relative; height:64px; background:var(--panel);
+    border:1px solid var(--panel-border); overflow:hidden;
+  }
+  #timeline-ruler{
+    position:absolute; top:0; left:0; right:0; height:16px;
+    background:rgba(77,238,234,0.06); border-bottom:1px solid rgba(77,238,234,0.15);
+    display:flex;
+  }
+  .ruler-tick{ flex:1; border-right:1px solid rgba(77,238,234,0.12); font-size:8px; padding-left:3px; opacity:0.4; }
+  #waveform-row{ position:absolute; top:16px; left:0; right:0; bottom:0; display:flex; align-items:center; gap:2px; padding:0 8px; }
+  .wave-bar{ flex:1; background:linear-gradient(180deg, var(--cyan), var(--cyan-dim)); opacity:0.5; border-radius:1px; transition:height 0.08s ease; }
+  #playhead{
+    position:absolute; top:0; bottom:0; width:2px; background:var(--amber);
+    box-shadow:0 0 8px var(--amber); left:0%; transition:left 0.05s linear;
+  }
+  .keyframe-marker{
+    position:absolute; top:20px; width:8px; height:8px; background:var(--purple);
+    transform:translateX(-50%) rotate(45deg); box-shadow:0 0 6px var(--purple);
+    cursor:pointer;
+  }
+
+  /* mic control */
+  #mic-dock{
+    bottom:170px; left:50%; transform:translateX(-50%);
+    display:flex; flex-direction:column; align-items:center; gap:10px;
+  }
+  #mic-btn{
+    width:74px; height:74px; border-radius:50%;
+    background:radial-gradient(circle at 35% 30%, rgba(77,238,234,0.25), rgba(10,20,24,0.9));
+    border:2px solid var(--cyan); cursor:pointer;
+    display:flex; align-items:center; justify-content:center;
+    box-shadow:0 0 24px rgba(77,238,234,0.35);
+    transition: box-shadow 0.2s ease, border-color 0.2s ease, transform 0.15s ease;
+  }
+  #mic-btn:hover{ transform:scale(1.05); }
+  #mic-btn.listening{
+    border-color:var(--amber);
+    box-shadow:0 0 40px rgba(255,180,84,0.65);
+    animation: pulseMic 1.1s ease-in-out infinite;
+  }
+  #mic-btn.speaking{
+    border-color:var(--purple);
+    box-shadow:0 0 40px rgba(167,139,250,0.65);
+  }
+  @keyframes pulseMic{ 0%,100%{ transform:scale(1);} 50%{ transform:scale(1.08);} }
+  #mic-btn svg{ width:28px; height:28px; fill:var(--cyan); }
+  #mic-btn.listening svg{ fill:var(--amber); }
+  #mic-btn.speaking svg{ fill:var(--purple); }
+  #mic-label{ font-family:'Orbitron'; font-size:10px; letter-spacing:3px; opacity:0.7; }
+
+  #text-input-row{
+    position:fixed; bottom:170px; right:56px; z-index:10;
+    display:flex; gap:8px; width:280px;
+  }
+  #text-input{
+    flex:1; background:var(--panel); border:1px solid var(--panel-border);
+    color:#dff; font-family:'Rajdhani'; font-size:13px; padding:8px 10px; outline:none;
+  }
+  #text-input::placeholder{ color:rgba(77,238,234,0.4); }
+  #send-btn{
+    background:rgba(77,238,234,0.12); border:1px solid var(--panel-border); color:var(--cyan);
+    font-family:'Orbitron'; font-size:10px; letter-spacing:2px; padding:0 12px; cursor:pointer;
+  }
+  #send-btn:hover{ background:rgba(77,238,234,0.25); }
+
+  #boot-screen{
+    position:fixed; inset:0; z-index:100; background:var(--void);
+    display:flex; align-items:center; justify-content:center; flex-direction:column;
+    transition:opacity 0.8s ease;
+  }
+  #boot-text{ font-family:'Orbitron'; letter-spacing:6px; font-size:14px; color:var(--cyan); opacity:0.8; }
+  #boot-bar{ width:280px; height:2px; background:rgba(77,238,234,0.15); margin-top:18px; overflow:hidden; }
+  #boot-bar i{ display:block; height:100%; width:0%; background:var(--cyan); box-shadow:0 0 8px var(--cyan); transition:width 2s ease; }
+
+  @media (max-width: 860px){
+    #diagnostics, #transcript-panel{ display:none; }
+    #text-input-row{ left:20px; right:20px; width:auto; bottom:150px; }
+    #timeline-dock{ padding:0 20px 14px; height:130px; }
+    #topbar{ padding:0 20px; padding-top:env(safe-area-inset-top); height:calc(64px + env(safe-area-inset-top)); }
+    .bracket{ display:none; }
+  }
+
+  #install-btn{
+    position:fixed; z-index:20; top:calc(14px + env(safe-area-inset-top)); left:50%;
+    transform:translateX(-50%); display:none;
+    background:rgba(77,238,234,0.14); border:1px solid var(--panel-border); color:var(--cyan);
+    font-family:'Orbitron'; font-size:9px; letter-spacing:2px; padding:6px 14px; cursor:pointer;
+    backdrop-filter:blur(4px);
+  }
+  #install-btn.show{ display:block; }
+</style>
+</head>
+<body>
+
+<div id="boot-screen">
+  <div id="boot-text">INITIALIZING ARIA CORE</div>
+  <div id="boot-bar"><i id="boot-bar-fill"></i></div>
+</div>
+
+<canvas id="scene-canvas"></canvas>
+<div id="overlay-fx"></div>
+<div id="noise-fx"></div>
+
+<button id="install-btn">INSTALL ARIA</button>
+
+<div class="bracket tl"></div>
+<div class="bracket tr"></div>
+<div class="bracket bl"></div>
+<div class="bracket br"></div>
+
+<div class="hud" id="topbar">
+  <div id="brand">A<span>R</span>IA</div>
+  <div id="clock"><span id="clock-time">00:00:00</span><small id="clock-date">—</small></div>
+</div>
+
+<div class="hud" id="diagnostics">
+  <h3>SYSTEM STATUS</h3>
+  <div class="diag-row"><span>NEURAL LINK</span><span id="d-neural">ONLINE</span></div>
+  <div class="diag-bar"><i style="width:96%"></i></div>
+  <div class="diag-row"><span>VOICE I/O</span><span id="d-voice">STANDBY</span></div>
+  <div class="diag-bar"><i style="width:70%"></i></div>
+  <div class="diag-row"><span>SIGNAL</span><span id="d-signal">STABLE</span></div>
+  <div class="diag-bar"><i style="width:88%"></i></div>
+  <div class="diag-row" style="margin-top:12px;"><span>MODE</span><span id="d-mode">IDLE</span></div>
+</div>
+
+<div class="hud" id="transcript-panel">
+  <h3>INTERACTION LOG</h3>
+  <div id="transcript-log"></div>
+</div>
+
+<div class="hud" id="core-status">
+  <div id="core-word">STANDING BY</div>
+  <div id="core-sub">Say something, or type below</div>
+</div>
+
+<div class="hud" id="text-input-row">
+  <input id="text-input" type="text" placeholder="Type a command..." />
+  <button id="send-btn">SEND</button>
+</div>
+
+<div class="hud" id="mic-dock">
+  <button id="mic-btn" title="Hold to talk">
+    <svg viewBox="0 0 24 24"><path d="M12 15a3 3 0 003-3V6a3 3 0 00-6 0v6a3 3 0 003 3zm5-3a5 5 0 01-10 0H5a7 7 0 006 6.92V21h2v-2.08A7 7 0 0019 12h-2z"/></svg>
+  </button>
+  <div id="mic-label">TAP TO SPEAK</div>
+</div>
+
+<div class="hud" id="timeline-dock">
+  <div id="timeline-header">
+    <div id="timeline-title">INTERACTION TIMELINE</div>
+    <div id="timeline-time"><span id="tl-elapsed">00:00</span> / SESSION</div>
+  </div>
+  <div id="timeline-track">
+    <div id="timeline-ruler"></div>
+    <div id="waveform-row"></div>
+    <div id="playhead"></div>
+  </div>
+</div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script>
+/* =========================================================
+   ARIA — Holographic HUD Assistant
+   Layers: Three.js reactive core / Web Speech I/O / Claude brain / AE-style timeline
+   ========================================================= */
+
+/* ---------- BOOT SEQUENCE ---------- */
+window.addEventListener('load', () => {
+  requestAnimationFrame(() => { document.getElementById('boot-bar-fill').style.width = '100%'; });
+  setTimeout(() => {
+    const b = document.getElementById('boot-screen');
+    b.style.opacity = '0';
+    setTimeout(() => b.remove(), 850);
+  }, 1900);
+});
+
+/* ---------- CLOCK ---------- */
+function tickClock(){
+  const now = new Date();
+  document.getElementById('clock-time').textContent = now.toLocaleTimeString('en-GB');
+  document.getElementById('clock-date').textContent = now.toDateString().toUpperCase();
+}
+setInterval(tickClock, 1000); tickClock();
+
+/* ---------- THREE.JS HOLOGRAPHIC CORE ---------- */
+const canvas = document.getElementById('scene-canvas');
+const renderer = new THREE.WebGLRenderer({ canvas, antialias:true, alpha:true });
+renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+renderer.setSize(window.innerWidth, window.innerHeight);
+
+const scene = new THREE.Scene();
+const camera = new THREE.PerspectiveCamera(55, window.innerWidth/window.innerHeight, 0.1, 100);
+camera.position.set(0, 0, 7);
+
+// group holding the whole core so we can rotate/scale it as one reactive unit
+const coreGroup = new THREE.Group();
+scene.add(coreGroup);
+
+// layered wireframe rings (rotate at different speeds -> classic HUD reactor look)
+const ringColors = [0x4deeea, 0xa78bfa, 0x4deeea];
+const rings = [];
+for(let i=0;i<3;i++){
+  const geo = new THREE.TorusGeometry(1.6 + i*0.35, 0.006, 8, 120);
+  const mat = new THREE.MeshBasicMaterial({ color: ringColors[i], transparent:true, opacity:0.55 - i*0.1 });
+  const mesh = new THREE.Mesh(geo, mat);
+  mesh.rotation.x = Math.random()*Math.PI;
+  mesh.rotation.y = Math.random()*Math.PI;
+  coreGroup.add(mesh);
+  rings.push({ mesh, speed:(0.15 + i*0.09) * (i%2===0?1:-1) });
+}
+
+// particle sphere core (GPU point cloud, matches established instanced-particle pattern)
+const PARTICLE_COUNT = 2200;
+const positions = new Float32Array(PARTICLE_COUNT*3);
+const basePositions = new Float32Array(PARTICLE_COUNT*3);
+for(let i=0;i<PARTICLE_COUNT;i++){
+  const phi = Math.acos(-1 + (2*i)/PARTICLE_COUNT);
+  const theta = Math.sqrt(PARTICLE_COUNT*Math.PI)*phi;
+  const r = 1.05;
+  const x = r*Math.cos(theta)*Math.sin(phi);
+  const y = r*Math.sin(theta)*Math.sin(phi);
+  const z = r*Math.cos(phi);
+  positions[i*3]=x; positions[i*3+1]=y; positions[i*3+2]=z;
+  basePositions[i*3]=x; basePositions[i*3+1]=y; basePositions[i*3+2]=z;
+}
+const particleGeo = new THREE.BufferGeometry();
+particleGeo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+const particleMat = new THREE.PointsMaterial({ color:0x4deeea, size:0.028, transparent:true, opacity:0.9, blending:THREE.AdditiveBlending, depthWrite:false });
+const particleCore = new THREE.Points(particleGeo, particleMat);
+coreGroup.add(particleCore);
+
+// inner glow sprite
+const glowCanvas = document.createElement('canvas');
+glowCanvas.width = glowCanvas.height = 128;
+const gctx = glowCanvas.getContext('2d');
+const grad = gctx.createRadialGradient(64,64,0,64,64,64);
+grad.addColorStop(0, 'rgba(77,238,234,0.9)');
+grad.addColorStop(1, 'rgba(77,238,234,0)');
+gctx.fillStyle = grad; gctx.fillRect(0,0,128,128);
+const glowTex = new THREE.CanvasTexture(glowCanvas);
+const glowSprite = new THREE.Sprite(new THREE.SpriteMaterial({ map:glowTex, transparent:true, blending:THREE.AdditiveBlending }));
+glowSprite.scale.set(3.4,3.4,1);
+coreGroup.add(glowSprite);
+
+window.addEventListener('resize', () => {
+  camera.aspect = window.innerWidth/window.innerHeight;
+  camera.updateProjectionMatrix();
+  renderer.setSize(window.innerWidth, window.innerHeight);
+});
+
+/* audio-reactive amplitude (driven by TTS/mic level, faked with idle noise otherwise) */
+let coreEnergy = 0.15; // 0..1, target amplitude driving visuals
+let displayEnergy = 0.15;
+let coreState = 'idle'; // idle | listening | thinking | speaking
+
+const clock = new THREE.Clock();
+function animate(){
+  requestAnimationFrame(animate);
+  const t = clock.getElapsedTime();
+
+  displayEnergy += (coreEnergy - displayEnergy) * 0.12;
+
+  rings.forEach((r,i) => {
+    r.mesh.rotation.x += 0.0025 + r.speed*0.01*displayEnergy;
+    r.mesh.rotation.y += r.speed*0.006;
+  });
+
+  // particle breathing / jitter scaled by energy
+  const posAttr = particleGeo.attributes.position;
+  for(let i=0;i<PARTICLE_COUNT;i++){
+    const bx=basePositions[i*3], by=basePositions[i*3+1], bz=basePositions[i*3+2];
+    const n = Math.sin(t*1.4 + i*0.35) * 0.06 * displayEnergy;
+    posAttr.array[i*3]   = bx*(1+n);
+    posAttr.array[i*3+1] = by*(1+n);
+    posAttr.array[i*3+2] = bz*(1+n);
+  }
+  posAttr.needsUpdate = true;
+  particleCore.rotation.y += 0.0018;
+
+  const scale = 1 + displayEnergy*0.35;
+  coreGroup.scale.setScalar(scale);
+  glowSprite.material.opacity = 0.5 + displayEnergy*0.5;
+
+  coreGroup.rotation.y = Math.sin(t*0.08)*0.15;
+
+  renderer.render(scene, camera);
+}
+animate();
+
+/* idle ambient energy so the core never looks fully dead */
+setInterval(() => {
+  if(coreState === 'idle') coreEnergy = 0.12 + Math.random()*0.08;
+}, 700);
+
+/* ---------- CORE STATE / STATUS TEXT ---------- */
+function setState(state){
+  coreState = state;
+  const word = document.getElementById('core-word');
+  const sub = document.getElementById('core-sub');
+  const mode = document.getElementById('d-mode');
+  const voice = document.getElementById('d-voice');
+  const micBtn = document.getElementById('mic-btn');
+  micBtn.classList.remove('listening','speaking');
+  if(state==='listening'){ word.textContent='LISTENING'; sub.textContent='Capturing voice input...'; mode.textContent='LISTEN'; voice.textContent='ACTIVE'; micBtn.classList.add('listening'); coreEnergy=0.5; }
+  else if(state==='thinking'){ word.textContent='PROCESSING'; sub.textContent='Reasoning over request...'; mode.textContent='THINK'; voice.textContent='STANDBY'; coreEnergy=0.35; }
+  else if(state==='speaking'){ word.textContent='RESPONDING'; sub.textContent='Vocalizing output...'; mode.textContent='SPEAK'; voice.textContent='ACTIVE'; micBtn.classList.add('speaking'); coreEnergy=0.7; }
+  else { word.textContent='STANDING BY'; sub.textContent='Say something, or type below'; mode.textContent='IDLE'; voice.textContent='STANDBY'; coreEnergy=0.15; }
+}
+
+/* ---------- TIMELINE (After-Effects style track) ---------- */
+const waveRow = document.getElementById('waveform-row');
+const ruler = document.getElementById('timeline-ruler');
+const NUM_BARS = 90;
+for(let i=0;i<NUM_BARS;i++){
+  const bar = document.createElement('div');
+  bar.className = 'wave-bar';
+  bar.style.height = '4px';
+  waveRow.appendChild(bar);
+}
+for(let i=0;i<12;i++){
+  const tick = document.createElement('div');
+  tick.className = 'ruler-tick';
+  tick.textContent = (i*5)+'s';
+  ruler.appendChild(tick);
+}
+const bars = [...document.querySelectorAll('.wave-bar')];
+let sessionStart = performance.now();
+let playheadPct = 0;
+
+function animateWave(){
+  requestAnimationFrame(animateWave);
+  bars.forEach((b, i) => {
+    let target = 4;
+    if(coreState==='listening') target = 6 + Math.random()*40*displayEnergy;
+    else if(coreState==='speaking') target = 6 + (Math.sin(performance.now()/90 + i)*0.5+0.5)*38*displayEnergy;
+    else if(coreState==='thinking') target = 6 + Math.abs(Math.sin(performance.now()/200 + i*0.4))*14;
+    else target = 3 + Math.random()*2;
+    const cur = parseFloat(b.style.height);
+    b.style.height = (cur + (target-cur)*0.3) + 'px';
+  });
+  const elapsedMs = performance.now() - sessionStart;
+  const elapsedSec = Math.floor(elapsedMs/1000);
+  document.getElementById('tl-elapsed').textContent =
+    String(Math.floor(elapsedSec/60)).padStart(2,'0')+':'+String(elapsedSec%60).padStart(2,'0');
+  playheadPct = (elapsedMs/1000/60*100) % 100; // loops every 60s across the visible track
+  document.getElementById('playhead').style.left = playheadPct + '%';
+}
+animateWave();
+
+function dropKeyframe(label, color){
+  const marker = document.createElement('div');
+  marker.className = 'keyframe-marker';
+  marker.style.left = playheadPct + '%';
+  marker.style.background = color || 'var(--purple)';
+  marker.title = label;
+  document.getElementById('timeline-track').appendChild(marker);
+}
+
+/* ---------- TRANSCRIPT LOG ---------- */
+const logEl = document.getElementById('transcript-log');
+function logMessage(who, text){
+  const div = document.createElement('div');
+  div.className = 'msg ' + (who==='user'?'user':'aria');
+  div.innerHTML = `<div class="who">${who==='user'?'YOU':'ARIA'}</div><div class="txt"></div>`;
+  div.querySelector('.txt').textContent = text;
+  logEl.appendChild(div);
+  logEl.scrollTop = logEl.scrollHeight;
+}
+
+/* ---------- SPEECH: recognition (STT) ---------- */
+const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+let recognizer = null;
+let isListening = false;
+if(SpeechRecognition){
+  recognizer = new SpeechRecognition();
+  recognizer.continuous = false;
+  recognizer.interimResults = false;
+  recognizer.lang = 'en-US';
+
+  recognizer.onresult = (e) => {
+    const text = e.results[0][0].transcript;
+    handleUserInput(text);
+  };
+  recognizer.onerror = () => { setState('idle'); isListening=false; };
+  recognizer.onend = () => { isListening=false; if(coreState==='listening') setState('idle'); };
+}
+
+const micBtn = document.getElementById('mic-btn');
+micBtn.addEventListener('click', () => {
+  if(!recognizer){
+    alert('Speech recognition is not supported in this browser. Try Chrome/Edge, or use the text box instead.');
+    return;
+  }
+  if(isListening){ recognizer.stop(); isListening=false; setState('idle'); return; }
+  try{
+    recognizer.start();
+    isListening = true;
+    setState('listening');
+    dropKeyframe('voice input', '#ffb454');
+  }catch(err){ /* already started */ }
+});
+
+/* ---------- SPEECH: synthesis (TTS) ---------- */
+function speak(text){
+  if(!('speechSynthesis' in window)){ setState('idle'); return; }
+  window.speechSynthesis.cancel();
+  const utter = new SpeechSynthesisUtterance(text);
+  utter.rate = 1.02; utter.pitch = 0.85; // slightly deeper, JARVIS-leaning
+  const voices = window.speechSynthesis.getVoices();
+  const preferred = voices.find(v => /Daniel|Google UK English Male|Male/i.test(v.name));
+  if(preferred) utter.voice = preferred;
+  utter.onstart = () => setState('speaking');
+  utter.onend = () => setState('idle');
+  window.speechSynthesis.speak(utter);
+}
+
+/* ---------- BRAIN: Claude API call ---------- */
+let conversationHistory = [];
+const SYSTEM_PROMPT = "You are ARIA, a concise, capable AI assistant modeled on the tone of a calm, dryly witty personal AI (JARVIS-style). Keep spoken replies short — 1-3 sentences — since they are read aloud and displayed on a HUD. Be direct and useful.";
+
+// IMPORTANT: api.anthropic.com cannot be called directly from a deployed app —
+// it requires a secret API key that must never live in client-side code.
+// Point this at YOUR OWN backend route, which holds the key server-side and
+// forwards the request to Anthropic. See README.md in this package for a
+// minimal proxy server you can deploy alongside this app.
+const BRAIN_ENDPOINT = "/api/aria-chat"; // <-- change to your deployed backend URL
+
+async function askBrain(userText){
+  conversationHistory.push({ role:'user', content:userText });
+  try{
+    const response = await fetch(BRAIN_ENDPOINT, {
+      method:"POST",
+      headers: { "Content-Type":"application/json" },
+      body: JSON.stringify({
+        system: SYSTEM_PROMPT,
+        messages: conversationHistory
+      })
+    });
+    if(!response.ok) throw new Error('backend not reachable (status ' + response.status + ')');
+    const data = await response.json();
+    const reply = data.reply || "I didn't catch a usable response that time.";
+    conversationHistory.push({ role:'assistant', content:reply });
+    return reply;
+  }catch(err){
+    console.error('ARIA brain error:', err);
+    return "My reasoning backend isn't connected yet — set BRAIN_ENDPOINT in index.html to your deployed proxy server, described in README.md.";
+  }
+}
+
+async function handleUserInput(text){
+  if(!text || !text.trim()) return;
+  logMessage('user', text);
+  dropKeyframe('input', '#ffb454');
+  setState('thinking');
+  const reply = await askBrain(text);
+  logMessage('aria', reply);
+  dropKeyframe('reply', '#4deeea');
+  speak(reply);
+}
+
+/* ---------- text input fallback ---------- */
+const textInput = document.getElementById('text-input');
+const sendBtn = document.getElementById('send-btn');
+function submitText(){
+  const val = textInput.value;
+  textInput.value = '';
+  handleUserInput(val);
+}
+sendBtn.addEventListener('click', submitText);
+textInput.addEventListener('keydown', (e) => { if(e.key==='Enter') submitText(); });
+
+/* greet on load */
+setTimeout(() => {
+  const greeting = "ARIA online. Voice and timeline systems nominal. How can I help?";
+  logMessage('aria', greeting);
+  speak(greeting);
+}, 2200);
+
+/* ---------- PWA: service worker + Android install prompt ---------- */
+if('serviceWorker' in navigator){
+  window.addEventListener('load', () => {
+    navigator.serviceWorker.register('service-worker.js').catch(err => console.log('SW registration failed', err));
+  });
+}
+
+let deferredInstallPrompt = null;
+const installBtn = document.getElementById('install-btn');
+window.addEventListener('beforeinstallprompt', (e) => {
+  e.preventDefault();
+  deferredInstallPrompt = e;
+  installBtn.classList.add('show');
+});
+installBtn.addEventListener('click', async () => {
+  if(!deferredInstallPrompt) return;
+  installBtn.classList.remove('show');
+  deferredInstallPrompt.prompt();
+  await deferredInstallPrompt.userChoice;
+  deferredInstallPrompt = null;
+});
+window.addEventListener('appinstalled', () => { installBtn.classList.remove('show'); });
+</script>
+</body>
+</html>
